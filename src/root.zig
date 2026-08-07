@@ -807,18 +807,27 @@ pub const ElementDeclaration = extern struct {
 /// ```
 pub inline fn UI() fn (config: ElementDeclaration) callconv(.@"inline") fn (void) void {
     const local = struct {
-        fn closeElement(_: void) void {
+        fn closeElementClosure(_: void) void {
             cdefs.Clay__CloseElement();
         }
 
         inline fn configureOpenElement(config: ElementDeclaration) fn (void) void {
             cdefs.Clay__ConfigureOpenElement(config);
-            return closeElement;
+            return closeElementClosure;
         }
     };
 
     cdefs.Clay__OpenElement();
     return local.configureOpenElement;
+}
+
+pub fn openElement(config: ElementDeclaration) void {
+    cdefs.Clay__OpenElement();
+    cdefs.Clay__ConfigureOpenElement(config);
+}
+
+pub fn closeElement() void {
+    cdefs.Clay__CloseElement();
 }
 
 /// Returns layout data for an element with the given ID
