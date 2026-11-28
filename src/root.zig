@@ -19,9 +19,9 @@ pub const cdefs = struct {
     pub extern fn Clay_MinMemorySize() u32;
     pub extern fn Clay_CreateArenaWithCapacityAndMemory(capacity: usize, memory: ?*anyopaque) Arena;
     pub extern fn Clay_SetPointerState(position: Vector2, pointerDown: bool) void;
-    pub extern fn Clay_Initialize(arena: Arena, layoutDimensions: Dimensions, errorHandler: ErrorHandler) *Context;
-    pub extern fn Clay_GetCurrentContext() *Context;
-    pub extern fn Clay_SetCurrentContext(context: *Context) void;
+    pub extern fn Clay_Initialize(arena: Arena, layoutDimensions: Dimensions, errorHandler: ErrorHandler) ?*Context;
+    pub extern fn Clay_GetCurrentContext() ?*Context;
+    pub extern fn Clay_SetCurrentContext(context: ?*Context) void;
     pub extern fn Clay_UpdateScrollContainers(enableDragScrolling: bool, scrollDelta: Vector2, deltaTime: f32) void;
     pub extern fn Clay_GetScrollOffset() Vector2;
     pub extern fn Clay_SetLayoutDimensions(dimensions: Dimensions) void;
@@ -480,16 +480,30 @@ pub const ElementId = extern struct {
         return cdefs.Clay__HashString(.fromSlice(string), index, cdefs.Clay__GetParentElementId());
     }
 
+    /// Creates a local element ID from an explicit parent ID and a string
+    pub fn inheritedID(string: []const u8, parent: u32) ElementId {
+        return cdefs.Clay__HashString(.fromSlice(string), 0, parent);
+    }
+
+    /// Creates a local element ID from an explicit parent ID and a string with index
+    pub fn inheritedIDI(string: []const u8, parent: u32, index: u32) ElementId {
+        return cdefs.Clay__HashString(.fromSlice(string), index, parent);
+    }
+
     /// Creates a global element ID from a source location (@src())
     /// Useful for auto-generating unique IDs based on code location
     pub fn fromSrc(comptime src: std.builtin.SourceLocation) ElementId {
-        return cdefs.Clay__HashString(.fromComptimeSlice(src.module ++ ":" ++ src.file ++ ":" ++ std.fmt.comptimePrint("{}", .{src.column})), 0, 0);
+        return cdefs.Clay__HashString(.fromComptimeSlice(
+            src.module ++ ":" ++ src.file ++ ":" ++ std.fmt.comptimePrint("{}:{}", .{ src.line, src.column }),
+        ), 0, 0);
     }
 
     /// Creates a global element ID from a source location (@src()) with an index
     /// Useful for auto-generating unique IDs based on code location in loops
     pub fn fromSrcI(comptime src: std.builtin.SourceLocation, index: u32) ElementId {
-        return cdefs.Clay__HashString(.fromComptimeSlice(src.module ++ ":" ++ src.file ++ ":" ++ std.fmt.comptimePrint("{}", .{src.column})), index, 0);
+        return cdefs.Clay__HashString(.fromComptimeSlice(
+            src.module ++ ":" ++ src.file ++ ":" ++ std.fmt.comptimePrint("{}:{}", .{ src.line, src.column }),
+        ), index, 0);
     }
 };
 
@@ -760,7 +774,7 @@ pub const ElementDeclaration = extern struct {
     background_color: Color = .{ 0, 0, 0, 0 },
     /// Controls the "radius", or corner rounding of elements, including rectangles, borders and images.
     corner_radius: CornerRadius = .{},
-    // Controls settings related to aspect ratio scaling.
+    /// Controls settings related to aspect ratio scaling.
     aspect_ratio: AspectRatioElementConfig = .{},
     /// Controls settings related to image elements.
     image: ImageElementConfig = .{ .image_data = null },
@@ -844,7 +858,8 @@ pub const minMemorySize = cdefs.Clay_MinMemorySize;
 pub const setPointerState = cdefs.Clay_SetPointerState;
 
 /// Initializes Clay with a memory arena and screen dimensions
-/// Returns a context pointer that can be used with setCurrentContext() for multi-instance support
+/// Returns a context pointer that can be used with setCurrentContext() for multi-instance support,
+/// or null if the arena is too small
 ///
 /// The errorHandler allows you to receive notifications of layout errors
 ///
@@ -872,13 +887,15 @@ pub const initialize = cdefs.Clay_Initialize;
 pub fn initializeAlloc(arena: std.mem.Allocator, layoutDimensions: Dimensions, errorHandler: ErrorHandler) !*Context {
     const min_memory_size: u32 = minMemorySize();
     const memory = try arena.alloc(u8, min_memory_size);
-    return initialize(.init(memory), layoutDimensions, errorHandler);
+    return initialize(.init(memory), layoutDimensions, errorHandler) orelse error.OutOfMemory;
 }
 
 /// Gets current Clay context - useful when working with multiple UI instances
+/// Returns null if Clay has not been initialized yet
 pub const getCurrentContext = cdefs.Clay_GetCurrentContext;
 
 /// Sets current Clay context - required when working with multiple UI instances
+/// Setting null makes `setMaxElementCount` and `setMaxMeasureTextCacheWordCount` change the defaults used by the next `initialize`
 pub const setCurrentContext = cdefs.Clay_SetCurrentContext;
 
 /// Updates internal scroll containers with mouse wheel/touchpad input
@@ -1091,9 +1108,7 @@ pub fn setMeasureTextFunction(
     cdefs.Clay_SetMeasureTextFunction(local.MeasureTextFunctionWrapper, anytypeToAnyopaquePtr(user_data));
 }
 
-/// Creates a text element with the given string literal and configuration
-///
-/// see `textDynamic` for runtime known strings
+/// Creates a text element with the given string and configuration
 ///
 /// Example:
 /// ```
