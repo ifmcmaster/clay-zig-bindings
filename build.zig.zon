@@ -3,8 +3,8 @@
     .version = "0.2.2",
     .dependencies = .{
         .clay = .{
-            .url = "git+https://github.com/nicbarker/clay?ref=v0.14#b25a31c1a152915cd7dd6796e6592273e5a10aac",
-            .hash = "N-V-__8AALPgZwA7tLqRlkCCL7OrkEhj4xZ3y_0FxgR42t0W",
+            .url = "git+https://github.com/nicbarker/clay#e6cc36941ab2af5d81107617039d6f527a1c660b",
+            .hash = "N-V-__8AAJD1dwCrm4WaLcFFKlMrXQwYNnAXSMjKC_4L1L9O",
         },
     },
     .paths = .{

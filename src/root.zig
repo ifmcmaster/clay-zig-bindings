@@ -26,7 +26,7 @@ pub const cdefs = struct {
     pub extern fn Clay_GetScrollOffset() Vector2;
     pub extern fn Clay_SetLayoutDimensions(dimensions: Dimensions) void;
     pub extern fn Clay_BeginLayout() void;
-    pub extern fn Clay_EndLayout() ClayArray(RenderCommand);
+    pub extern fn Clay_EndLayout(delta: f32) ClayArray(RenderCommand);
     pub extern fn Clay_GetElementId(idString: String) ElementId;
     pub extern fn Clay_GetElementIdWithIndex(idString: String, index: u32) ElementId;
     pub extern fn Clay_Hovered() bool;
@@ -45,14 +45,16 @@ pub const cdefs = struct {
     pub extern fn Clay_GetMaxMeasureTextCacheWordCount() i32;
     pub extern fn Clay_SetMaxMeasureTextCacheWordCount(maxMeasureTextCacheWordCount: i32) void;
     pub extern fn Clay_ResetMeasureTextCache() void;
+    pub extern fn Clay_GetOpenElementId() u32;
 
     pub extern fn Clay__ConfigureOpenElement(config: ElementDeclaration) void;
     pub extern fn Clay__ConfigureOpenElementPtr(config: *ElementDeclaration) void; // TODO: investigate uses
     pub extern fn Clay__OpenElement() void;
+    pub extern fn Clay__OpenElementWithId(id: ElementId) void;
     pub extern fn Clay__CloseElement() void;
-    pub extern fn Clay__StoreTextElementConfig(config: TextElementConfig) *TextElementConfig;
-    pub extern fn Clay__HashString(key: String, offset: u32, seed: u32) ElementId;
-    pub extern fn Clay__OpenTextElement(text: String, textConfig: *TextElementConfig) void;
+    pub extern fn Clay__HashString(key: String, seed: u32) ElementId;
+    pub extern fn Clay__HashStringWithOffset(key: String, offset: u32, seed: u32) ElementId;
+    pub extern fn Clay__OpenTextElement(text: String, textConfig: TextElementConfig) void;
     pub extern fn Clay__GetParentElementId() u32;
 };
 
@@ -373,8 +375,10 @@ pub const RenderCommandType = enum(EnumBackingType) {
     scissor_start = 5,
     /// End clipping - resume rendering elements without restriction
     scissor_end = 6,
+    color_start = 7,
+    color_end = 8,
     /// Custom implementation based on the render command's customData
-    custom = 7,
+    custom = 9,
 };
 
 pub const PointerDataInteractionState = enum(EnumBackingType) {
@@ -459,35 +463,35 @@ pub const ElementId = extern struct {
 
     /// Creates a global element ID from a string
     pub fn ID(string: []const u8) ElementId {
-        return cdefs.Clay__HashString(.fromSlice(string), 0, 0); // TODO move hashing to zig side for performance (?)
+        return cdefs.Clay__HashString(.fromSlice(string), 0); // TODO move hashing to zig side for performance (?)
     }
 
     /// Creates a global element ID with an index component for use in loops
     /// Equivalent to `ID("prefix0")`, `ID("prefix1")`, etc. without string allocations
     pub fn IDI(string: []const u8, index: u32) ElementId {
-        return cdefs.Clay__HashString(.fromSlice(string), index, 0);
+        return cdefs.Clay__HashStringWithOffset(.fromSlice(string), index, 0);
     }
 
     /// Creates a local element ID from a string
     /// Local IDs are scoped to the current parent element
     pub fn localID(string: []const u8) ElementId {
-        return cdefs.Clay__HashString(.fromSlice(string), 0, cdefs.Clay__GetParentElementId());
+        return cdefs.Clay__HashString(.fromSlice(string), cdefs.Clay_GetOpenElementId());
     }
 
     /// Creates a local element ID from a string with index
     /// Local IDs are scoped to the current parent element
     pub fn localIDI(string: []const u8, index: u32) ElementId {
-        return cdefs.Clay__HashString(.fromSlice(string), index, cdefs.Clay__GetParentElementId());
+        return cdefs.Clay__HashStringWithOffset(.fromSlice(string), index, cdefs.Clay_GetOpenElementId());
     }
 
     /// Creates a local element ID from an explicit parent ID and a string
     pub fn inheritedID(string: []const u8, parent: u32) ElementId {
-        return cdefs.Clay__HashString(.fromSlice(string), 0, parent);
+        return cdefs.Clay__HashString(.fromSlice(string), parent);
     }
 
     /// Creates a local element ID from an explicit parent ID and a string with index
     pub fn inheritedIDI(string: []const u8, parent: u32, index: u32) ElementId {
-        return cdefs.Clay__HashString(.fromSlice(string), index, parent);
+        return cdefs.Clay__HashStringWithOffset(.fromSlice(string), index, parent);
     }
 
     /// Creates a global element ID from a source location (@src())
@@ -501,7 +505,7 @@ pub const ElementId = extern struct {
     /// Creates a global element ID from a source location (@src()) with an index
     /// Useful for auto-generating unique IDs based on code location in loops
     pub fn fromSrcI(comptime src: std.builtin.SourceLocation, index: u32) ElementId {
-        return cdefs.Clay__HashString(.fromComptimeSlice(
+        return cdefs.Clay__HashStringWithOffset(.fromComptimeSlice(
             src.module ++ ":" ++ src.file ++ ":" ++ std.fmt.comptimePrint("{}:{}", .{ src.line, src.column }),
         ), index, 0);
     }
@@ -621,6 +625,80 @@ pub const BorderElementConfig = extern struct {
     /// Widths of individual borders
     width: BorderWidth = .{},
 };
+
+pub const Clay_TransitionData = extern struct {
+    boundingBox: BoundingBox = @import("std").mem.zeroes(BoundingBox),
+    backgroundColor: Color = @import("std").mem.zeroes(Color),
+    overlayColor: Color = @import("std").mem.zeroes(Color),
+    borderColor: Color = @import("std").mem.zeroes(Color),
+    borderWidth: BorderWidth = @import("std").mem.zeroes(BorderWidth),
+};
+pub const CLAY_TRANSITION_STATE_IDLE: c_int = 0;
+pub const CLAY_TRANSITION_STATE_ENTERING: c_int = 1;
+pub const CLAY_TRANSITION_STATE_TRANSITIONING: c_int = 2;
+pub const CLAY_TRANSITION_STATE_EXITING: c_int = 3;
+pub const Clay_TransitionState = c_uint;
+pub const CLAY_TRANSITION_PROPERTY_NONE: c_int = 0;
+pub const CLAY_TRANSITION_PROPERTY_X: c_int = 1;
+pub const CLAY_TRANSITION_PROPERTY_Y: c_int = 2;
+pub const CLAY_TRANSITION_PROPERTY_POSITION: c_int = 3;
+pub const CLAY_TRANSITION_PROPERTY_WIDTH: c_int = 4;
+pub const CLAY_TRANSITION_PROPERTY_HEIGHT: c_int = 8;
+pub const CLAY_TRANSITION_PROPERTY_DIMENSIONS: c_int = 12;
+pub const CLAY_TRANSITION_PROPERTY_BOUNDING_BOX: c_int = 15;
+pub const CLAY_TRANSITION_PROPERTY_BACKGROUND_COLOR: c_int = 16;
+pub const CLAY_TRANSITION_PROPERTY_OVERLAY_COLOR: c_int = 32;
+pub const CLAY_TRANSITION_PROPERTY_CORNER_RADIUS: c_int = 64;
+pub const CLAY_TRANSITION_PROPERTY_BORDER_COLOR: c_int = 128;
+pub const CLAY_TRANSITION_PROPERTY_BORDER_WIDTH: c_int = 256;
+pub const CLAY_TRANSITION_PROPERTY_BORDER: c_int = 384;
+pub const Clay_TransitionProperty = c_uint;
+pub const Clay_TransitionCallbackArguments = extern struct {
+    transitionState: Clay_TransitionState = @import("std").mem.zeroes(Clay_TransitionState),
+    initial: Clay_TransitionData = @import("std").mem.zeroes(Clay_TransitionData),
+    current: [*c]Clay_TransitionData = null,
+    target: Clay_TransitionData = @import("std").mem.zeroes(Clay_TransitionData),
+    elapsedTime: f32 = 0,
+    duration: f32 = 0,
+    properties: Clay_TransitionProperty = @import("std").mem.zeroes(Clay_TransitionProperty),
+    pub const Clay_EaseOut = EaseOutImpl;
+    pub const EaseOut = EaseOutImpl;
+};
+pub const CLAY_TRANSITION_ENTER_SKIP_ON_FIRST_PARENT_FRAME: c_int = 0;
+pub const CLAY_TRANSITION_ENTER_TRIGGER_ON_FIRST_PARENT_FRAME: c_int = 1;
+pub const Clay_TransitionEnterTriggerType = u8;
+pub const CLAY_TRANSITION_EXIT_SKIP_WHEN_PARENT_EXITS: c_int = 0;
+pub const CLAY_TRANSITION_EXIT_TRIGGER_WHEN_PARENT_EXITS: c_int = 1;
+pub const Clay_TransitionExitTriggerType = u8;
+pub const CLAY_TRANSITION_DISABLE_INTERACTIONS_WHILE_TRANSITIONING_POSITION: c_int = 0;
+pub const CLAY_TRANSITION_ALLOW_INTERACTIONS_WHILE_TRANSITIONING_POSITION: c_int = 1;
+pub const Clay_TransitionInteractionHandlingType = u8;
+pub const CLAY_EXIT_TRANSITION_ORDERING_UNDERNEATH_SIBLINGS: c_int = 0;
+pub const CLAY_EXIT_TRANSITION_ORDERING_NATURAL_ORDER: c_int = 1;
+pub const CLAY_EXIT_TRANSITION_ORDERING_ABOVE_SIBLINGS: c_int = 2;
+pub const Clay_ExitTransitionSiblingOrdering = u8;
+const struct_unnamed_2 = extern struct {
+    setInitialState: ?*const fn (targetState: Clay_TransitionData, properties: Clay_TransitionProperty) callconv(.c) Clay_TransitionData = null,
+    trigger: Clay_TransitionEnterTriggerType = @import("std").mem.zeroes(Clay_TransitionEnterTriggerType),
+};
+const struct_unnamed_3 = extern struct {
+    setFinalState: ?*const fn (initialState: Clay_TransitionData, properties: Clay_TransitionProperty) callconv(.c) Clay_TransitionData = null,
+    trigger: Clay_TransitionExitTriggerType = @import("std").mem.zeroes(Clay_TransitionExitTriggerType),
+    siblingOrdering: Clay_ExitTransitionSiblingOrdering = @import("std").mem.zeroes(Clay_ExitTransitionSiblingOrdering),
+};
+pub const struct_Clay_TransitionElementConfig = extern struct {
+    handler: ?*const fn (arguments: Clay_TransitionCallbackArguments) callconv(.c) bool = null,
+    duration: f32 = 0,
+    properties: Clay_TransitionProperty = @import("std").mem.zeroes(Clay_TransitionProperty),
+    interactionHandling: Clay_TransitionInteractionHandlingType = @import("std").mem.zeroes(Clay_TransitionInteractionHandlingType),
+    enter: struct_unnamed_2 = @import("std").mem.zeroes(struct_unnamed_2),
+    exit: struct_unnamed_3 = @import("std").mem.zeroes(struct_unnamed_3),
+};
+pub const Clay_TransitionElementConfig = struct_Clay_TransitionElementConfig;
+pub const Clay__Clay_TransitionElementConfigWrapper = extern struct {
+    wrapped: Clay_TransitionElementConfig = @import("std").mem.zeroes(Clay_TransitionElementConfig),
+};
+pub extern fn EaseOutImpl(arguments: Clay_TransitionCallbackArguments) bool;
 
 pub const TextRenderData = extern struct {
     /// Text to be rendered
@@ -760,18 +838,15 @@ pub const ElementConfigType = enum(EnumBackingType) {
 };
 
 pub const ElementDeclaration = extern struct {
-    /// Element IDs have two main use cases.
-    ///
-    /// Firstly, tagging an element with an ID allows you to query information about the element later, such as its mouseover state or dimensions.
-    ///
-    /// Secondly, IDs are visually useful when attempting to read and modify UI code, as well as when using the built-in debug tools.
-    id: ElementId = .{ .base_id = 0, .id = 0, .offset = 0, .string_id = .{ .chars = &.{}, .length = 0, .is_statically_allocated = false } },
     /// Controls various settings that affect the size and position of an element, as well as the sizes and positions of any child elements.
     layout: LayoutConfig = .{},
     /// Controls the background color of the resulting element.
     /// By convention specified as 0-255, but interpretation is up to the renderer.
     /// If no other config is specified, `.background_color` will generate a `RECTANGLE` render command, otherwise it will be passed as a property to `IMAGE` or `CUSTOM` render commands.
     background_color: Color = .{ 0, 0, 0, 0 },
+    // Perform an image editing style "Color Overlay" on this element and all its children, equivalent to
+    // glsl mix(elementColor, overlayColor.rgb, overlayColor.a)
+    overlayColor: Color = .{ 0, 0, 0, 0 },
     /// Controls the "radius", or corner rounding of elements, including rectangles, borders and images.
     corner_radius: CornerRadius = .{},
     /// Controls settings related to aspect ratio scaling.
@@ -787,56 +862,18 @@ pub const ElementDeclaration = extern struct {
     clip: ClipElementConfig = .{},
     /// Controls settings related to element borders, and will generate BORDER render command
     border: BorderElementConfig = .{},
+    transition: Clay_TransitionElementConfig = .{},
     /// A pointer that will be transparently passed through to resulting render command
     user_data: ?*anyopaque = null,
 };
 
-/// Main API for creating UI elements with children
-///
-/// Clay should be initialized with initialize() before using this function
-/// The beginLayout() function should be called before using this function
-///
-/// The default background_color is fully transparent,
-/// so background_color should be set for the element to be visible
-///
-/// Example:
-/// ```
-/// UI()(.{
-///    .id = .ID("container"),
-///    .layout = .{
-///       .padding = .all(16),
-///       .direction = .top_to_bottom,
-///    },
-///    .background_color = .{220, 220, 230, 255},
-/// })({
-///    text("Hello world", .{ .font_size = 24 });
-///
-///    UI()(.{
-///       .background_color = .{180, 180, 200, 255},
-///       .corner_radius = .all(8),
-///    })({
-///       text("Nested element", .{});
-///    });
-/// });
-/// ```
-pub inline fn UI() fn (config: ElementDeclaration) callconv(.@"inline") fn (void) void {
-    const local = struct {
-        fn closeElementClosure(_: void) void {
-            cdefs.Clay__CloseElement();
-        }
-
-        inline fn configureOpenElement(config: ElementDeclaration) fn (void) void {
-            cdefs.Clay__ConfigureOpenElement(config);
-            return closeElementClosure;
-        }
-    };
-
-    cdefs.Clay__OpenElement();
-    return local.configureOpenElement;
-}
-
 pub fn openElement(config: ElementDeclaration) void {
     cdefs.Clay__OpenElement();
+    cdefs.Clay__ConfigureOpenElement(config);
+}
+
+pub fn openElementWithId(id: ElementId, config: ElementDeclaration) void {
+    cdefs.Clay__OpenElementWithId(id);
     cdefs.Clay__ConfigureOpenElement(config);
 }
 
@@ -924,8 +961,8 @@ pub const beginLayout = cdefs.Clay_BeginLayout;
 /// const commands = endLayout();
 /// // Now render the commands with your graphics API
 /// ```
-pub fn endLayout() []RenderCommand {
-    const commands = cdefs.Clay_EndLayout();
+pub fn endLayout(delta: f32) []RenderCommand {
+    const commands = cdefs.Clay_EndLayout(delta);
     return commands.internal_array[0..@intCast(commands.length)];
 }
 
@@ -1115,7 +1152,7 @@ pub fn setMeasureTextFunction(
 /// text("Hello World", .{ .font_size = 24, .color = .{255, 0, 0, 255} });
 /// ```
 pub fn text(string: []const u8, config: TextElementConfig) void {
-    cdefs.Clay__OpenTextElement(.fromSlice(string), cdefs.Clay__StoreTextElementConfig(config));
+    cdefs.Clay__OpenTextElement(.fromSlice(string), config);
 }
 
 /// Gets an element's ID from a string
@@ -1138,6 +1175,10 @@ pub const getScrollOffset = cdefs.Clay_GetScrollOffset;
 pub fn getPointerOverIds() []ElementId {
     const ids = cdefs.Clay_GetPointerOverIds();
     return ids.internal_array[0..@intCast(ids.length)];
+}
+
+pub fn getOpenElementId() u32 {
+    return cdefs.Clay_GetOpenElementId();
 }
 
 fn anytypeToAnyopaquePtr(user_data: anytype) ?*anyopaque {
